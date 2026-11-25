@@ -22,6 +22,7 @@ public class BallThro : MonoBehaviour
     [SerializeField, Min(0.01f)] private float maxThrowTime = 0.75f;
     [SerializeField, Min(0f)] private float knockbackImpulse = 4f;
     [SerializeField, Min(1f)] private float maxChargeMultiplier = 1.6f;
+    [SerializeField, ColorUsage(false)] private Color fullChargeColor = new Color(1f, 0.8f, 0.1f, 1f);
     [SerializeField] private LayerMask opponentLayers;
     [SerializeField] private LayerMask wallLayers;
 
@@ -34,6 +35,8 @@ public class BallThro : MonoBehaviour
     private float flightKnockbackImpulse;
     private LineRenderer chainLine;
     private CircleCollider2D ballCollider;
+    private SpriteRenderer ballSprite;
+    private Color baseBallColor;
     private readonly List<RaycastHit2D> hits = new List<RaycastHit2D>(4);
     private readonly List<Vector3> flightWaypoints = new List<Vector3>(4);
 
@@ -64,12 +67,34 @@ public class BallThro : MonoBehaviour
         flightPosition = ball.position;
         ballCollider = ball.GetComponent<CircleCollider2D>();
         chainLine = GetComponent<LineRenderer>();
+        ballSprite = ball.GetComponent<SpriteRenderer>();
+        if (ballSprite != null)
+        {
+            baseBallColor = ballSprite.color;
+        }
 
         if (chainLine != null)
         {
             chainLine.useWorldSpace = true;
             chainLine.positionCount = 2;
         }
+    }
+
+    public void SetChargeVisual(float chargeAmount)
+    {
+        if (ballSprite == null)
+        {
+            return;
+        }
+
+        Color tint = Color.Lerp(baseBallColor, fullChargeColor, chargeAmount);
+        tint.a = baseBallColor.a;
+        ballSprite.color = tint;
+    }
+
+    private void OnDisable()
+    {
+        SetChargeVisual(0f);
     }
 
     public bool TryThrow() => TryThrow(0f);
@@ -109,6 +134,7 @@ public class BallThro : MonoBehaviour
         flightWaypoints.Clear();
         flightWaypoints.Add(flightPosition);
         state = BallState.Flying;
+        SetChargeVisual(0f);
         return true;
     }
 

@@ -88,6 +88,7 @@ public sealed class PlayerAction : MonoBehaviour
             charging = false;
         }
 
+        ballThrow.SetChargeVisual(ChargeAmount);
         MoveCharacter(attackHeld && charging);
     }
 
@@ -95,6 +96,10 @@ public sealed class PlayerAction : MonoBehaviour
     {
         dashTimeRemaining = 0f;
         charging = false;
+        if (ballThrow != null)
+        {
+            ballThrow.SetChargeVisual(0f);
+        }
     }
 
     private void MoveCharacter(bool attackHeld)
