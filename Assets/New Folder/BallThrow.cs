@@ -23,6 +23,11 @@ public class BallThrow : MonoBehaviour
     [SerializeField] private SpriteRenderer throwGuide;
     [SerializeField] private float guideOffset = 0.35f;
 
+    [SerializeField] private SpriteRenderer moveGuide;
+    [SerializeField] private Sprite moveGuideOutline;
+    [SerializeField] private Sprite moveGuideFilled;
+    [SerializeField] private float moveGuideOffset = 0.65f;
+
     private bool canThrow = true;
     private Vector3 flightdist;
     private float throwTimer;
@@ -114,6 +119,8 @@ public class BallThrow : MonoBehaviour
 
     private void LateUpdate()
     {
+        UpdateMoveGuide();
+
         if (throwGuide == null) return;
 
         bool showGuide = canThrow && chargeTimer > 0f;
@@ -164,6 +171,25 @@ public class BallThrow : MonoBehaviour
         }
 
 
+    }
+    private void UpdateMoveGuide()
+    {
+        if (moveGuide == null) return;
+
+        bool showGuide = canThrow && chargeTimer < maxChargeTime;
+        moveGuide.enabled = showGuide;
+        if (!showGuide) return;
+
+        bool isCharging = chargeTimer > 0f;
+        Vector2 direction = isCharging
+            ? moveDirection
+            : ((Vector2)(ball.transform.position - pivot.position)).normalized;
+
+        moveGuide.sprite = isCharging ? moveGuideFilled : moveGuideOutline;
+
+        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+        Vector3 position = pivot.position + (Vector3)(direction * moveGuideOffset);
+        moveGuide.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, 0f, angle));
     }
 
     public bool CanThrow
