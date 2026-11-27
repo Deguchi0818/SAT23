@@ -33,7 +33,7 @@ public class BallThrow : MonoBehaviour
     private Color normalColor;
     [SerializeField] private Rigidbody2D rb;
     private Vector2 moveDirection;
-
+    private LineRenderer chain;
     public float ChargeRatio => Mathf.Clamp01(chargeTimer / maxChargeTime);
     public float KnockbackPower { get; private set; }
 
@@ -44,6 +44,9 @@ public class BallThrow : MonoBehaviour
         ballRenderer = ball.GetComponentInChildren<SpriteRenderer>();
         normalColor = ballRenderer.color;
         normalExcludeLayers = ballRb.excludeLayers;
+        chain = GetComponent<LineRenderer>();
+        chain.useWorldSpace = true;
+        chain.positionCount = 2;
     }
 
     private void FixedUpdate()
@@ -114,6 +117,14 @@ public class BallThrow : MonoBehaviour
 
     private void LateUpdate()
     {
+        bool hasEndpoints = pivot != null && ball != null;
+        chain.enabled = hasEndpoints;
+
+        if (!hasEndpoints) return;
+
+        chain.SetPosition(0, pivot.position);
+        chain.SetPosition(1, ball.transform.position);
+
         if (throwGuide == null) return;
 
         bool showGuide = canThrow && chargeTimer > 0f;
@@ -126,6 +137,8 @@ public class BallThrow : MonoBehaviour
 
         Vector3 start = ball.transform.position + (Vector3)(direction * guideOffset);
         throwGuide.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 0f, angle));
+
+
     }
     public void Throw()
     {
