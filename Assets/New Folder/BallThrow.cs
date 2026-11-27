@@ -1,5 +1,7 @@
+using System;
 using UnityEngine;
 using UnityEngine.UIElements;
+using System.Collections.Generic;
 
 public class BallThrow : MonoBehaviour
 {
@@ -38,9 +40,21 @@ public class BallThrow : MonoBehaviour
     private Color normalColor;
     [SerializeField] private Rigidbody2D rb;
     private Vector2 moveDirection;
+    private LineRenderer chain;
+
+    private bool roundSuspended;
+    private Vector3 ballStartLocalPosition;
+    private Quaternion ballStartLocalRotation;
+    private readonly List<Renderer> hiddenRenderers = new List<Renderer>();
+
+    public Rigidbody2D FighterBody => rb;
+    public event Action<BallThrow, Rigidbody2D> HitFighter;
 
     public float ChargeRatio => Mathf.Clamp01(chargeTimer / maxChargeTime);
     public float KnockbackPower { get; private set; }
+    public bool IsFlying =>
+        !roundSuspended && ballRb != null && ballRb.bodyType == RigidbodyType2D.Dynamic;
+
 
     private void Awake()
     {
@@ -49,10 +63,18 @@ public class BallThrow : MonoBehaviour
         ballRenderer = ball.GetComponentInChildren<SpriteRenderer>();
         normalColor = ballRenderer.color;
         normalExcludeLayers = ballRb.excludeLayers;
+        chain = GetComponent<LineRenderer>();
+        chain.useWorldSpace = true;
+        chain.positionCount = 2;
+
+        ballStartLocalPosition = pivot.InverseTransformPoint(ball.transform.position);
+        ballStartLocalRotation = Quaternion.Inverse(pivot.rotation) * ball.transform.rotation;
     }
 
     private void FixedUpdate()
     {
+        if (roundSuspended) return;
+
         // ‰ñ“]’†
         if (canThrow)
         {
@@ -119,19 +141,32 @@ public class BallThrow : MonoBehaviour
 
     private void LateUpdate()
     {
+        if (roundSuspended) return;
+
+        bool hasEndpoints = pivot != null && ball != null;
+        if (chain != null)
+        {
+            chain.enabled = hasEndpoints;
+            if (hasEndpoints)
+            {
+                chain.SetPosition(0, pivot.position);
+                chain.SetPosition(1, ball.transform.position);
+            }
+        }
+
+        if (!hasEndpoints) return;
         UpdateMoveGuide();
 
         if (throwGuide == null) return;
 
         bool showGuide = canThrow && chargeTimer > 0f;
         throwGuide.enabled = showGuide;
-
         if (!showGuide) return;
 
         Vector2 direction = (ballRb.position - (Vector2)pivot.position).normalized;
         float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
-
         Vector3 start = ball.transform.position + (Vector3)(direction * guideOffset);
+
         throwGuide.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 0f, angle));
     }
     public void Throw()
@@ -194,7 +229,85 @@ public class BallThrow : MonoBehaviour
 
     public bool CanThrow
     {
-        get => canThrow;
+        get => !roundSuspended && canThrow;
         set => canThrow = value;
     }
+
+    public void ReportHit(Rigidbody2D target)
+    {
+        HitFighter?.Invoke(this, target);
+        throwTimer = throwTime;
+    }
+
+    public void SuspendForRound(bool hideFighter)
+    {
+        if (roundSuspended) return;
+
+        roundSuspended = true;
+        StopSimulation(rb);
+        StopSimulation(ballRb);
+
+        if (throwGuide != null) throwGuide.enabled = false;
+        if (moveGuide != null) moveGuide.enabled = false;
+
+        if (!hideFighter) return;
+
+        if (chain != null) chain.enabled = false;
+        HideRenderers(rb.GetComponentsInChildren<Renderer>(true));
+        HideRenderers(ball.GetComponentsInChildren<Renderer>(true));
+    }
+
+    public void RespawnForRound(Vector3 position, Quaternion rotation)
+    {
+        rb.transform.SetPositionAndRotation(position, rotation);
+        rb.position = position;
+        rb.rotation = rotation.eulerAngles.z;
+        rb.linearVelocity = Vector2.zero;
+        rb.angularVelocity = 0f;
+
+        ballRb.bodyType = RigidbodyType2D.Kinematic;
+        ball.transform.SetParent(pivot, true);
+        ball.transform.localPosition = ballStartLocalPosition;
+        ball.transform.localRotation = ballStartLocalRotation;
+        ballRb.position = ball.transform.position;
+        ballRb.rotation = ball.transform.eulerAngles.z;
+        ballRb.linearVelocity = Vector2.zero;
+        ballRb.angularVelocity = 0f;
+        ballRb.excludeLayers = normalExcludeLayers;
+        ballRenderer.color = normalColor;
+
+        throwTimer = 0f;
+        chargeTimer = 0f;
+        KnockbackPower = 0f;
+        canThrow = true;
+
+        foreach (Renderer renderer in hiddenRenderers)
+        {
+            if (renderer != null) renderer.forceRenderingOff = false;
+        }
+        hiddenRenderers.Clear();
+
+        rb.simulated = true;
+        ballRb.simulated = true;
+        roundSuspended = false;
+    }
+
+    private static void StopSimulation(Rigidbody2D body)
+    {
+        body.linearVelocity = Vector2.zero;
+        body.angularVelocity = 0f;
+        body.simulated = false;
+    }
+
+    private void HideRenderers(Renderer[] renderers)
+    {
+        foreach (Renderer renderer in renderers)
+        {
+            if (renderer.forceRenderingOff) continue;
+
+            renderer.forceRenderingOff = true;
+            hiddenRenderers.Add(renderer);
+        }
+    }
 }
+
