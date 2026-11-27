@@ -23,6 +23,11 @@ public class BallThrow : MonoBehaviour
     [SerializeField] private SpriteRenderer throwGuide;
     [SerializeField] private float guideOffset = 0.35f;
 
+    [SerializeField] private SpriteRenderer moveGuide;
+    [SerializeField] private Sprite moveGuideOutline;
+    [SerializeField] private Sprite moveGuideFilled;
+    [SerializeField] private float moveGuideOffset = 0.65f;
+
     private bool canThrow = true;
     private Vector3 flightdist;
     private float throwTimer;
@@ -33,7 +38,7 @@ public class BallThrow : MonoBehaviour
     private Color normalColor;
     [SerializeField] private Rigidbody2D rb;
     private Vector2 moveDirection;
-    private LineRenderer chain;
+
     public float ChargeRatio => Mathf.Clamp01(chargeTimer / maxChargeTime);
     public float KnockbackPower { get; private set; }
 
@@ -44,9 +49,6 @@ public class BallThrow : MonoBehaviour
         ballRenderer = ball.GetComponentInChildren<SpriteRenderer>();
         normalColor = ballRenderer.color;
         normalExcludeLayers = ballRb.excludeLayers;
-        chain = GetComponent<LineRenderer>();
-        chain.useWorldSpace = true;
-        chain.positionCount = 2;
     }
 
     private void FixedUpdate()
@@ -117,13 +119,7 @@ public class BallThrow : MonoBehaviour
 
     private void LateUpdate()
     {
-        bool hasEndpoints = pivot != null && ball != null;
-        chain.enabled = hasEndpoints;
-
-        if (!hasEndpoints) return;
-
-        chain.SetPosition(0, pivot.position);
-        chain.SetPosition(1, ball.transform.position);
+        UpdateMoveGuide();
 
         if (throwGuide == null) return;
 
@@ -137,8 +133,6 @@ public class BallThrow : MonoBehaviour
 
         Vector3 start = ball.transform.position + (Vector3)(direction * guideOffset);
         throwGuide.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 0f, angle));
-
-
     }
     public void Throw()
     {
@@ -177,6 +171,25 @@ public class BallThrow : MonoBehaviour
         }
 
 
+    }
+    private void UpdateMoveGuide()
+    {
+        if (moveGuide == null) return;
+
+        bool showGuide = canThrow && chargeTimer < maxChargeTime;
+        moveGuide.enabled = showGuide;
+        if (!showGuide) return;
+
+        bool isCharging = chargeTimer > 0f;
+        Vector2 direction = isCharging
+            ? moveDirection
+            : ((Vector2)(ball.transform.position - pivot.position)).normalized;
+
+        moveGuide.sprite = isCharging ? moveGuideFilled : moveGuideOutline;
+
+        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
+        Vector3 position = pivot.position + (Vector3)(direction * moveGuideOffset);
+        moveGuide.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, 0f, angle));
     }
 
     public bool CanThrow
