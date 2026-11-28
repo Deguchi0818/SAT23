@@ -6,9 +6,14 @@ public sealed class RingMatch : MonoBehaviour
 {
     private const float ScoreNoticeSeconds = 1f;
     private const int RingOutlineSegments = 64;
+    private const int WallCount = 4;
+    private const int WallSegments = 8;
+    private const float WallHalfAngle = 15f;
+    private const float WallWidth = 0.16f;
 
     [SerializeField, Min(0.1f)] private float ringRadius = 3.25f;
     [SerializeField] private LineRenderer ringOutline;
+    [SerializeField] private bool addRimWalls;
     [SerializeField, Min(1f)] private float matchSeconds = 180f;
     [SerializeField, Min(0f)] private float respawnDelay = 1f;
     [SerializeField, Min(0f)] private float hitCreditSeconds = 2f;
@@ -45,6 +50,7 @@ public sealed class RingMatch : MonoBehaviour
     private LineRenderer drawnOutline;
     private Vector3 drawnCenter;
     private float drawnRadius;
+    private EdgeCollider2D[] rimWalls;
 
     private float endsAt;
     private bool started;
@@ -81,7 +87,11 @@ public sealed class RingMatch : MonoBehaviour
         foreach (Participant participant in participants)
         {
             participant.Fighter.HitFighter += RecordHit;
+            participant.Fighter.BeginSpawnProtection();
         }
+
+        if (addRimWalls && ringOutline != null) CreateRimWalls();
+        RefreshRingOutline();
 
         endsAt = Time.time + matchSeconds;
         started = true;
@@ -106,6 +116,7 @@ public sealed class RingMatch : MonoBehaviour
         ringOutline.loop = true;
         ringOutline.positionCount = ringOutlinePoints.Length;
         ringOutline.SetPositions(ringOutlinePoints);
+        RefreshRimWalls(center);
 
         drawnOutline = ringOutline;
         drawnCenter = center;
@@ -120,6 +131,65 @@ public sealed class RingMatch : MonoBehaviour
             Mathf.Sin(angle) * ringRadius,
             0f
         );
+    }
+
+    private void CreateRimWalls()
+    {
+        int wallLayer = LayerMask.NameToLayer("wall");
+        rimWalls = new EdgeCollider2D[WallCount];
+
+        for (int i = 0; i < WallCount; i++)
+        {
+            var wall = new GameObject($"Ring Wall {i + 1}");
+            wall.transform.SetParent(transform, false);
+            if (wallLayer >= 0) wall.layer = wallLayer;
+
+            EdgeCollider2D edge = wall.AddComponent<EdgeCollider2D>();
+            edge.edgeRadius = WallWidth * 0.5f;
+            rimWalls[i] = edge;
+
+            LineRenderer line = wall.AddComponent<LineRenderer>();
+            line.useWorldSpace = false;
+            line.positionCount = WallSegments + 1;
+            line.startWidth = WallWidth;
+            line.endWidth = WallWidth;
+            line.sharedMaterial = ringOutline.sharedMaterial;
+            line.sortingLayerID = ringOutline.sortingLayerID;
+            line.sortingOrder = ringOutline.sortingOrder + 1;
+            line.startColor = new Color(0.50f, 0.80f, 1f);
+            line.endColor = line.startColor;
+            line.numCapVertices = 3;
+        }
+    }
+
+    private void RefreshRimWalls(Vector3 center)
+    {
+        if (rimWalls == null) return;
+
+        var colliderPoints = new Vector2[WallSegments + 1];
+        var linePoints = new Vector3[WallSegments + 1];
+
+        for (int wallIndex = 0; wallIndex < rimWalls.Length; wallIndex++)
+        {
+            EdgeCollider2D edge = rimWalls[wallIndex];
+            float wallCenter = 360f * wallIndex / WallCount;
+
+            for (int point = 0; point <= WallSegments; point++)
+            {
+                float offset = Mathf.Lerp(-WallHalfAngle, WallHalfAngle, (float)point / WallSegments);
+                float angle = (wallCenter + offset) * Mathf.Deg2Rad;
+                Vector3 worldPoint = center + new Vector3(
+                    Mathf.Cos(angle) * ringRadius,
+                    Mathf.Sin(angle) * ringRadius,
+                    0f
+                );
+                linePoints[point] = edge.transform.InverseTransformPoint(worldPoint);
+                colliderPoints[point] = linePoints[point];
+            }
+
+            edge.points = colliderPoints;
+            edge.GetComponent<LineRenderer>().SetPositions(linePoints);
+        }
     }
 
     private void OnDrawGizmosSelected()

@@ -80,6 +80,15 @@ public class BallThrowNpc : MonoBehaviour
                 continue;
             }
 
+            Rigidbody2D targetBody = target.GetComponentInParent<Rigidbody2D>();
+            if (targetBody != null)
+            {
+                if (!targetBody.simulated) continue;
+
+                BallThrow targetFighter = targetBody.GetComponentInChildren<BallThrow>();
+                if (targetFighter != null && targetFighter.IsSpawnProtected) continue;
+            }
+
             Vector2 targetDirection = (Vector2)target.position - ballPosition;
             if (targetDirection == Vector2.zero) continue;
 

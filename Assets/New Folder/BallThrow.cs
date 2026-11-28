@@ -6,6 +6,8 @@ using System.Collections.Generic;
 public class BallThrow : MonoBehaviour
 {
     private const float DefaultThrowSpeed = 10f;
+    private const float ClashChargeDifference = 0.25f;
+    private const float BlinkInterval = 0.2f;
     [SerializeField, Tooltip("ç≈ëÂÇ‹Ç≈ó≠ÇﬂÇΩÇ∆Ç´ÇÃèâë¨")] private float throwSpeed = DefaultThrowSpeed;
     [SerializeField, Tooltip("ãÖÇ™1é¸Ç∑ÇÈïbêî")] private float period = 2f;
     [SerializeField, Tooltip("ç≈ëÂÇ‹Ç≈ó≠ÇﬂÇÈïbêî")] private float throwTime = 1.5f;
@@ -30,6 +32,8 @@ public class BallThrow : MonoBehaviour
     [SerializeField] private Sprite moveGuideFilled;
     [SerializeField] private float moveGuideOffset = 0.65f;
 
+    [SerializeField, Min(0f)] private float spawnProtectionSeconds = 1f;
+
     private bool canThrow = true;
     private Vector3 flightdist;
     private float throwTimer;
@@ -47,13 +51,22 @@ public class BallThrow : MonoBehaviour
     private Quaternion ballStartLocalRotation;
     private readonly List<Renderer> hiddenRenderers = new List<Renderer>();
 
+    private LayerMask normalFighterExcludeLayers;
+    private int ballLayerMask;
+    private int returnExcludeMask;
+    private SpriteRenderer fighterRenderer;
+    private float fighterAlpha;
+    private float spawnProtectionEndsAt;
+    private float launchCharge;
+    private Vector2 flightVelocity;
+
     public Rigidbody2D FighterBody => rb;
     public event Action<BallThrow, Rigidbody2D> HitFighter;
 
     public float ChargeRatio => Mathf.Clamp01(chargeTimer / maxChargeTime);
     public float KnockbackPower { get; private set; }
-    public bool IsFlying =>
-        !roundSuspended && ballRb != null && ballRb.bodyType == RigidbodyType2D.Dynamic;
+    public bool IsFlying => !roundSuspended && ballRb != null && ballRb.bodyType == RigidbodyType2D.Dynamic &&throwTimer < throwTime;
+    internal bool IsSpawnProtected => spawnProtectionEndsAt > Time.time;
 
 
     private void Awake()
@@ -62,6 +75,15 @@ public class BallThrow : MonoBehaviour
         ballRb.bodyType = RigidbodyType2D.Kinematic;
         ballRenderer = ball.GetComponentInChildren<SpriteRenderer>();
         normalColor = ballRenderer.color;
+        int ballLayer = LayerMask.NameToLayer("Ball");
+        if (ballLayer >= 0)
+        {
+            ball.layer = ballLayer;
+            foreach (Collider2D part in ball.GetComponentsInChildren<Collider2D>(true))
+            {
+                if (part.attachedRigidbody == ballRb) part.gameObject.layer = ballLayer;
+            }
+        }
         normalExcludeLayers = ballRb.excludeLayers;
         chain = GetComponent<LineRenderer>();
         chain.useWorldSpace = true;
@@ -69,11 +91,35 @@ public class BallThrow : MonoBehaviour
 
         ballStartLocalPosition = pivot.InverseTransformPoint(ball.transform.position);
         ballStartLocalRotation = Quaternion.Inverse(pivot.rotation) * ball.transform.rotation;
+
+        ballLayerMask = LayerMask.GetMask("Ball");
+        returnExcludeMask = ballLayerMask | LayerMask.GetMask("Fighter");
+        normalExcludeLayers = ballRb.excludeLayers.value & ~ballLayerMask;
+        ballRb.excludeLayers = normalExcludeLayers;
+        ballRb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+
+        if (rb != null)
+        {
+            fighterRenderer = rb.GetComponent<SpriteRenderer>();
+            normalFighterExcludeLayers = rb.excludeLayers;
+        }
+
+        ballStartLocalPosition = pivot.InverseTransformPoint(ball.transform.position);
+        ballStartLocalRotation = Quaternion.Inverse(pivot.rotation) * ball.transform.rotation;
+
+        if (chain == null) chain = GetComponent<LineRenderer>();
+
+        if (chain != null)
+        {
+            chain.useWorldSpace = true;
+            chain.positionCount = 2;
+        }
     }
 
     private void FixedUpdate()
     {
         if (roundSuspended) return;
+        if (spawnProtectionEndsAt > 0f && !IsSpawnProtected) EndSpawnProtection();
 
         // âÒì]íÜ
         if (canThrow)
@@ -134,7 +180,22 @@ public class BallThrow : MonoBehaviour
         // âÒì]ãOìπÇ…å¸Ç©Ç¡ÇƒèôÅXÇ…ñﬂÇÈ
         Vector2 nextPosition = Vector2.MoveTowards(ballRb.position, returnPosition, returnSpeed * Time.fixedDeltaTime);
 
+        if (ballRb.bodyType == RigidbodyType2D.Dynamic)
+        {
+            throwTimer += Time.fixedDeltaTime;
+            if (throwTimer < throwTime)
+            {
+                flightVelocity = ballRb.linearVelocity;
+                return;
+            }
 
+            ballRb.bodyType = RigidbodyType2D.Kinematic;
+            ballRb.linearVelocity = Vector2.zero;
+            ballRb.angularVelocity = 0f;
+            ballRenderer.color = normalColor;
+            ballRb.excludeLayers = normalExcludeLayers.value | returnExcludeMask;
+            ballRb.excludeLayers = normalExcludeLayers;
+        }
 
         ballRb.MovePosition(nextPosition);
     }
@@ -167,45 +228,48 @@ public class BallThrow : MonoBehaviour
         float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
         Vector3 start = ball.transform.position + (Vector3)(direction * guideOffset);
 
+        if (IsSpawnProtected && fighterRenderer != null)
+        {
+            int blinkStep = Mathf.FloorToInt(Time.time / BlinkInterval);
+            SetFighterAlpha(fighterAlpha * (blinkStep % 2 == 0 ? 0.45f : 1f));
+        }
+
         throwGuide.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 0f, angle));
     }
     public void Throw()
     {
+        if (!CanThrow) return;
 
+        EndSpawnProtection();
         Vector2 direction = ballRb.position - (Vector2)pivot.position;
 
         orbitRadius = direction.magnitude;
-
         throwTimer = 0f;
         canThrow = false;
 
         ball.transform.SetParent(null, true);
 
         ballRb.bodyType = RigidbodyType2D.Dynamic;
-        ballRb.linearVelocity = Vector2.zero;
-
-        ballRb.excludeLayers = normalExcludeLayers.value | LayerMask.GetMask("Ball");
-        ballRb.AddForce(direction.normalized * throwSpeed, ForceMode2D.Impulse);
-        KnockbackPower = Mathf.Lerp(minKnockback, maxKnockback, ChargeRatio);
+        ballRb.excludeLayers = normalExcludeLayers;
+        launchCharge = ChargeRatio;
+        flightVelocity = direction.normalized * (throwSpeed / ballRb.mass);
+        ballRb.linearVelocity = flightVelocity;
+        KnockbackPower = Mathf.Lerp(minKnockback, maxKnockback, launchCharge);
 
         chargeTimer = 0f;
     }
 
     public void Charge()
     {
+        if (!CanThrow) return;
+
         if (chargeTimer == 0f)
         {
             moveDirection = ((Vector2)(ball.transform.position - pivot.position)).normalized;
         }
 
-        if (canThrow)
-        {
-            chargeTimer = Mathf.Min(chargeTimer + Time.deltaTime, maxChargeTime);
-
-            ballRenderer.color = Color.Lerp(normalColor, Color.red, ChargeRatio);
-        }
-
-
+        chargeTimer = Mathf.Min(chargeTimer + Time.deltaTime, maxChargeTime);
+        ballRenderer.color = Color.Lerp(normalColor, Color.red, ChargeRatio);
     }
     private void UpdateMoveGuide()
     {
@@ -235,14 +299,80 @@ public class BallThrow : MonoBehaviour
 
     public void ReportHit(Rigidbody2D target)
     {
+        RequestReturn();
         HitFighter?.Invoke(this, target);
+    }
+
+    internal void ResolveBallContact(BallThrow other)
+    {
+        if (!IsFlying || other == null || other == this) return;
+
+        if (!other.IsFlying)
+        {
+            // åˆì]íÜÇÃãÖÇæÇØÇ™ÅAîÚÇÒÇ≈Ç´ÇΩãÖÇÉKÅ[ÉhÇ∑ÇÈÅB
+            if (other.CanThrow) RequestReturn();
+            return;
+        }
+
+        float difference = launchCharge - other.launchCharge;
+        if (Mathf.Abs(difference) < ClashChargeDifference)
+        {
+            RequestReturn();
+            other.RequestReturn();
+            return;
+        }
+
+        BallThrow winner = difference > 0f ? this : other;
+        BallThrow loser = difference > 0f ? other : this;
+        loser.RequestReturn();
+        winner.ballRb.linearVelocity = winner.flightVelocity;
+    }
+
+    private void RequestReturn()
+    {
+        // êÊÇ…çUåÇîªíËÇï¬Ç∂ÅAéüÇÃï®óùçXêVÇ≈âÒé˚Ç…êÿÇËë÷Ç¶ÇÈÅB
         throwTimer = throwTime;
+        ballRb.linearVelocity = Vector2.zero;
+    }
+
+    internal void BeginSpawnProtection()
+    {
+        if (spawnProtectionSeconds <= 0f) return;
+
+        if (fighterRenderer != null) fighterAlpha = fighterRenderer.color.a;
+        spawnProtectionEndsAt = Time.time + spawnProtectionSeconds;
+        rb.excludeLayers = normalFighterExcludeLayers.value | ballLayerMask;
+        SetFighterAlpha(fighterAlpha * 0.45f);
+    }
+
+    private void EndSpawnProtection()
+    {
+        if (spawnProtectionEndsAt <= 0f) return;
+
+        spawnProtectionEndsAt = 0f;
+        if (rb != null) rb.excludeLayers = normalFighterExcludeLayers;
+        SetFighterAlpha(fighterAlpha);
+    }
+
+    private void SetFighterAlpha(float alpha)
+    {
+        if (fighterRenderer == null) return;
+
+        Color color = fighterRenderer.color;
+        color.a = alpha;
+        fighterRenderer.color = color;
+    }
+
+    private void OnDisable()
+    {
+        EndSpawnProtection();
     }
 
     public void SuspendForRound(bool hideFighter)
     {
         if (roundSuspended) return;
 
+        EndSpawnProtection();
         roundSuspended = true;
         StopSimulation(rb);
         StopSimulation(ballRb);
@@ -287,6 +417,7 @@ public class BallThrow : MonoBehaviour
         }
         hiddenRenderers.Clear();
 
+        BeginSpawnProtection();
         rb.simulated = true;
         ballRb.simulated = true;
         roundSuspended = false;
@@ -309,5 +440,6 @@ public class BallThrow : MonoBehaviour
             hiddenRenderers.Add(renderer);
         }
     }
+
 }
 
